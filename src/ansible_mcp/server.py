@@ -1,8 +1,6 @@
-from __future__ import annotations
-
 from dataclasses import dataclass, asdict
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any, Iterable, Optional, Dict, List
 import json
 import os
 import shlex
@@ -27,7 +25,7 @@ def _ensure_directory(path: Path) -> None:
     path.mkdir(parents=True, exist_ok=True)
 
 
-def _run_command(command: list[str], cwd: Path | None = None, env: dict[str, str] | None = None) -> tuple[int, str, str]:
+def _run_command(command: List[str], cwd: Optional[Path ] = None, env: Optional[Dict[str, str] ] = None) -> tuple[int, str, str]:
     process = subprocess.Popen(
         command,
         cwd=str(cwd) if cwd else None,
@@ -46,8 +44,8 @@ def _serialize_playbook(playbook: Any) -> str:
     return yaml.safe_dump(playbook, sort_keys=False)
 
 
-def _dict_to_module_args(module_args: dict[str, Any]) -> str:
-    parts: list[str] = []
+def _dict_to_module_args(module_args: Dict[str, Any]) -> str:
+    parts: List[str] = []
     for key, value in module_args.items():
         if isinstance(value, (dict, list)):
             parts.append(f"{key}={shlex.quote(json.dumps(value))}")
@@ -73,10 +71,10 @@ LOCAL_CONFIG_FILE = Path.cwd() / "mcp_ansible.config.json"
 class ProjectDefinition:
     name: str
     root: str
-    inventory: str | None = None
-    roles_paths: list[str] | None = None
-    collections_paths: list[str] | None = None
-    env: dict[str, str] | None = None
+    inventory: Optional[str ] = None
+    roles_paths: Optional[List[str] ] = None
+    collections_paths: Optional[List[str] ] = None
+    env: Optional[Dict[str, str] ] = None
 
 
 @dataclass
@@ -100,7 +98,7 @@ def _read_json(path: Path) -> dict[str, Any]:
         return {}
 
 
-def _write_json(path: Path, data: dict[str, Any]) -> None:
+def _write_json(path: Path, data: Dict[str, Any]) -> None:
     _ensure_directory(path.parent)
     path.write_text(json.dumps(data, indent=2, sort_keys=False), encoding="utf-8")
 
@@ -109,7 +107,7 @@ def _load_config() -> ServerConfiguration:
     path = _config_path()
     raw = _read_json(path)
     projects_raw = raw.get("projects") or {}
-    projects: dict[str, ProjectDefinition] = {}
+    projects: Dict[str, ProjectDefinition] = {}
     for name, cfg in projects_raw.items():
         projects[name] = ProjectDefinition(
             name=name,
@@ -123,7 +121,7 @@ def _load_config() -> ServerConfiguration:
     return ServerConfiguration(projects=projects, defaults=defaults)
 
 
-def _save_config(config: ServerConfiguration) -> dict[str, Any]:
+def _save_config(config: "ServerConfiguration") -> dict[str, Any]:
     path = _config_path()
     payload = {
         "projects": {name: asdict(defn) for name, defn in config.projects.items()},
@@ -134,7 +132,7 @@ def _save_config(config: ServerConfiguration) -> dict[str, Any]:
 
 
 def _project_env(defn: ProjectDefinition) -> dict[str, str]:
-    env: dict[str, str] = {}
+    env: Dict[str, str] = {}
     if defn.roles_paths:
         env["ANSIBLE_ROLES_PATH"] = os.pathsep.join(defn.roles_paths)
     if defn.collections_paths:
@@ -144,7 +142,7 @@ def _project_env(defn: ProjectDefinition) -> dict[str, str]:
     return env
 
 
-def _resolve_project(config: ServerConfiguration, name: str | None) -> ProjectDefinition | None:
+def _resolve_project(config: "ServerConfiguration", name: Optional[str]) -> Optional["ProjectDefinition"]:
     # Explicit project name wins
     if name:
         return config.projects.get(str(name))
@@ -161,7 +159,7 @@ def _resolve_project(config: ServerConfiguration, name: str | None) -> ProjectDe
 
 def _discover_playbooks(root: Path) -> list[str]:
     excluded_dirs = {".git", ".venv", "venv", "__pycache__", "collections", "inventory", "roles", "node_modules"}
-    results: list[str] = []
+    results: List[str] = []
     for dirpath, dirnames, filenames in os.walk(root):
         # prune excluded directories
         dirnames[:] = [d for d in dirnames if d not in excluded_dirs]
@@ -179,14 +177,14 @@ def _discover_playbooks(root: Path) -> list[str]:
     return sorted(results)
 
 
-def _split_paths(value: str | None) -> list[str] | None:
+def _split_paths(value: Optional[str]) -> Optional[List[str]]:
     if not value:
         return None
     parts = [p for p in value.split(os.pathsep) if p]
     return [str(Path(p).expanduser().resolve()) for p in parts] or None
 
 
-def _project_from_env() -> ProjectDefinition | None:
+def _project_from_env() -> Optional["ProjectDefinition"]:
     root = os.environ.get("MCP_ANSIBLE_PROJECT_ROOT")
     if not root:
         return None
@@ -195,7 +193,7 @@ def _project_from_env() -> ProjectDefinition | None:
     roles_paths = _split_paths(os.environ.get("MCP_ANSIBLE_ROLES_PATH"))
     collections_paths = _split_paths(os.environ.get("MCP_ANSIBLE_COLLECTIONS_PATHS"))
     # Capture any extra env with MCP_ANSIBLE_ENV_* prefix
-    extra_env: dict[str, str] = {}
+    extra_env: Dict[str, str] = {}
     for key, value in os.environ.items():
         if key.startswith("MCP_ANSIBLE_ENV_"):
             extra_env[key.replace("MCP_ANSIBLE_ENV_", "")] = value
@@ -209,7 +207,7 @@ def _project_from_env() -> ProjectDefinition | None:
     )
 
 
-def _extract_hosts_from_inventory_json(data: dict[str, Any]) -> tuple[set[str], dict[str, list[str]]]:
+def _extract_hosts_from_inventory_json(data: Dict[str, Any]) -> tuple[set[str], dict[str, list[str]]]:
     hosts: set[str] = set()
     groups: dict[str, list[str]] = {}
     # Hostvars may include all hosts
@@ -231,8 +229,8 @@ def _extract_hosts_from_inventory_json(data: dict[str, Any]) -> tuple[set[str], 
     return hosts, groups
 
 
-@mcp.tool(name="ansible-inventory")
-def ansible_inventory(inventory: str | None = None, include_hostvars: bool | None = None, cwd: str | None = None, env: dict[str, str] | None = None) -> dict[str, Any]:
+@mcp.tool()
+def ansible_inventory(inventory: Optional[str] = None, include_hostvars: Optional[bool] = None, cwd: Optional[str] = None, env: Optional[Dict[str, str]] = None) -> dict[str, Any]:
     """List Ansible inventory hosts and groups using the ansible-inventory CLI.
 
     Args:
@@ -242,11 +240,11 @@ def ansible_inventory(inventory: str | None = None, include_hostvars: bool | Non
     Returns:
         Dict with keys: ok, rc, hosts, groups, hostvars_keys (optional), command, stderr
     """
-    cmd: list[str] = ["ansible-inventory", "--list"]
+    cmd: List[str] = ["ansible-inventory", "--list"]
     if inventory:
         cmd.extend(["-i", inventory])
     rc, out, err = _run_command(cmd, cwd=Path(cwd) if cwd else None, env=env)
-    result: dict[str, Any] = {"ok": rc == 0, "rc": rc, "command": shlex.join(cmd), "stderr": err}
+    result: Dict[str, Any] = {"ok": rc == 0, "rc": rc, "command": shlex.join(cmd), "stderr": err}
     if rc != 0:
         result["stdout"] = out
         return result
@@ -269,17 +267,17 @@ def ansible_inventory(inventory: str | None = None, include_hostvars: bool | Non
 # Local Inventory Suite
 # -------------------------
 
-def _compose_ansible_env(ansible_cfg_path: str | None = None, project_root: str | None = None, extra_env: dict[str, str] | None = None) -> tuple[dict[str, str], Path | None]:
-    env: dict[str, str] = {}
+def _compose_ansible_env(ansible_cfg_path: Optional[str] = None, project_root: Optional[str] = None, extra_env: Optional[Dict[str, str]] = None) -> tuple[dict[str, str], Optional[Path]]:
+    env: Dict[str, str] = {}
     if ansible_cfg_path:
         env["ANSIBLE_CONFIG"] = str(Path(ansible_cfg_path).expanduser().resolve())
-    cwd: Path | None = Path(project_root).expanduser().resolve() if project_root else None
+    cwd: Optional[Path ] = Path(project_root).expanduser().resolve() if project_root else None
     if extra_env:
         env.update(extra_env)
     return env, cwd
 
 
-def _inventory_cli(inventory_paths: list[str] | None) -> list[str]:
+def _inventory_cli(inventory_paths: Optional[List[str]]) -> list[str]:
     if not inventory_paths:
         return []
     joined = ",".join(str(Path(p).expanduser().resolve()) for p in inventory_paths)
@@ -287,7 +285,7 @@ def _inventory_cli(inventory_paths: list[str] | None) -> list[str]:
 
 
 @mcp.tool(name="inventory-parse")
-def inventory_parse(project_root: str | None = None, ansible_cfg_path: str | None = None, inventory_paths: list[str] | None = None, include_hostvars: bool | None = None, deep: bool | None = None) -> dict[str, Any]:
+def inventory_parse(project_root: Optional[str ] = None, ansible_cfg_path: Optional[str ] = None, inventory_paths: Optional[List[str] ] = None, include_hostvars: Optional[bool ] = None, deep: Optional[bool ] = None) -> dict[str, Any]:
     """Parse inventory via ansible-inventory, merging group_vars/host_vars.
 
     Args:
@@ -299,9 +297,9 @@ def inventory_parse(project_root: str | None = None, ansible_cfg_path: str | Non
     """
     extra_env = {"INVENTORY_ENABLED": "auto"}
     env, cwd = _compose_ansible_env(ansible_cfg_path, project_root, extra_env)
-    cmd: list[str] = ["ansible-inventory", "--list"] + _inventory_cli(inventory_paths)
+    cmd: List[str] = ["ansible-inventory", "--list"] + _inventory_cli(inventory_paths)
     rc, out, err = _run_command(cmd, cwd=cwd, env=env)
-    result: dict[str, Any] = {"ok": rc == 0, "rc": rc, "stderr": err, "command": shlex.join(cmd), "cwd": str(cwd) if cwd else None}
+    result: Dict[str, Any] = {"ok": rc == 0, "rc": rc, "stderr": err, "command": shlex.join(cmd), "cwd": str(cwd) if cwd else None}
     if rc != 0:
         result["stdout"] = out
         return result
@@ -321,22 +319,22 @@ def inventory_parse(project_root: str | None = None, ansible_cfg_path: str | Non
 
 
 @mcp.tool(name="inventory-graph")
-def inventory_graph(project_root: str | None = None, ansible_cfg_path: str | None = None, inventory_paths: list[str] | None = None) -> dict[str, Any]:
+def inventory_graph(project_root: Optional[str ] = None, ansible_cfg_path: Optional[str ] = None, inventory_paths: Optional[List[str] ] = None) -> dict[str, Any]:
     """Return ansible-inventory --graph output using discovered config."""
     env, cwd = _compose_ansible_env(ansible_cfg_path, project_root, None)
-    cmd: list[str] = ["ansible-inventory", "--graph"] + _inventory_cli(inventory_paths)
+    cmd: List[str] = ["ansible-inventory", "--graph"] + _inventory_cli(inventory_paths)
     rc, out, err = _run_command(cmd, cwd=cwd, env=env)
     return {"ok": rc == 0, "rc": rc, "graph": out, "stderr": err, "command": shlex.join(cmd), "cwd": str(cwd) if cwd else None}
 
 
 @mcp.tool(name="inventory-find-host")
-def inventory_find_host(host: str, project_root: str | None = None, ansible_cfg_path: str | None = None, inventory_paths: list[str] | None = None) -> dict[str, Any]:
+def inventory_find_host(host: str, project_root: Optional[str ] = None, ansible_cfg_path: Optional[str ] = None, inventory_paths: Optional[List[str] ] = None) -> dict[str, Any]:
     """Find a host, its groups, and merged variables across the resolved inventories."""
     parsed = inventory_parse(project_root=project_root, ansible_cfg_path=ansible_cfg_path, inventory_paths=inventory_paths, include_hostvars=True)
     if not parsed.get("ok"):
         return parsed
     all_groups: dict[str, list[str]] = parsed.get("groups", {})
-    hostvars: dict[str, Any] = parsed.get("hostvars", {})
+    hostvars: Dict[str, Any] = parsed.get("hostvars", {})
     groups_for_host = sorted([g for g, members in all_groups.items() if host in set(members)])
     return {
         "ok": True,
@@ -348,7 +346,7 @@ def inventory_find_host(host: str, project_root: str | None = None, ansible_cfg_
 
 
 @mcp.tool(name="ansible-ping")
-def ansible_ping(host_pattern: str, project_root: str | None = None, ansible_cfg_path: str | None = None, inventory_paths: list[str] | None = None, verbose: int | None = None) -> dict[str, Any]:
+def ansible_ping(host_pattern: str, project_root: Optional[str ] = None, ansible_cfg_path: Optional[str ] = None, inventory_paths: Optional[List[str] ] = None, verbose: Optional[int ] = None) -> dict[str, Any]:
     """Ping hosts using the Ansible ad-hoc ping module."""
     env, cwd = _compose_ansible_env(ansible_cfg_path, project_root, None)
     inventory_str = ",".join(inventory_paths) if inventory_paths else None
@@ -364,7 +362,7 @@ def ansible_ping(host_pattern: str, project_root: str | None = None, ansible_cfg
 
 
 def _parse_setup_stdout(stdout: str) -> dict[str, Any]:
-    facts: dict[str, Any] = {}
+    facts: Dict[str, Any] = {}
     for line in stdout.splitlines():
         if "SUCCESS" in line and "=>" in line:
             try:
@@ -378,10 +376,10 @@ def _parse_setup_stdout(stdout: str) -> dict[str, Any]:
 
 
 @mcp.tool(name="ansible-gather-facts")
-def ansible_gather_facts(host_pattern: str, project_root: str | None = None, ansible_cfg_path: str | None = None, inventory_paths: list[str] | None = None, filter: str | None = None, gather_subset: str | None = None, verbose: int | None = None) -> dict[str, Any]:
+def ansible_gather_facts(host_pattern: str, project_root: Optional[str ] = None, ansible_cfg_path: Optional[str ] = None, inventory_paths: Optional[List[str] ] = None, filter: Optional[str ] = None, gather_subset: Optional[str ] = None, verbose: Optional[int ] = None) -> dict[str, Any]:
     """Gather facts using the setup module and return parsed per-host facts."""
     env, cwd = _compose_ansible_env(ansible_cfg_path, project_root, {"ANSIBLE_STDOUT_CALLBACK": "default"})
-    args: dict[str, Any] = {}
+    args: Dict[str, Any] = {}
     if filter:
         args["filter"] = filter
     if gather_subset:
@@ -408,14 +406,14 @@ def validate_yaml(paths: list[str] | str) -> dict[str, Any]:
     results: list[dict[str, Any]] = []
     ok_all = True
     for p in path_list:
-        entry: dict[str, Any] = {"path": str(p)}
+        entry: Dict[str, Any] = {"path": str(p)}
         try:
             with open(p, "r", encoding="utf-8") as f:
                 yaml.safe_load(f)
             entry["ok"] = True
         except yaml.YAMLError as e:  # type: ignore[attr-defined]
             ok_all = False
-            info: dict[str, Any] = {"message": str(e)}
+            info: Dict[str, Any] = {"message": str(e)}
             if hasattr(e, "problem_mark") and e.problem_mark is not None:  # type: ignore[attr-defined]
                 mark = e.problem_mark
                 info.update({"line": getattr(mark, "line", None), "column": getattr(mark, "column", None)})
@@ -437,7 +435,7 @@ def _exists(path: Path) -> bool:
 
 
 @mcp.tool(name="galaxy-install")
-def galaxy_install(project_root: str, force: bool | None = None, requirements_paths: list[str] | None = None) -> dict[str, Any]:
+def galaxy_install(project_root: str, force: Optional[bool ] = None, requirements_paths: Optional[List[str] ] = None) -> dict[str, Any]:
     """Install roles and collections from requirements files under the project root."""
     root = Path(project_root).expanduser().resolve()
     env, cwd = _compose_ansible_env(None, str(root), None)
@@ -481,7 +479,7 @@ def galaxy_install(project_root: str, force: bool | None = None, requirements_pa
 def project_bootstrap(project_root: str) -> dict[str, Any]:
     """Bootstrap a project: install galaxy deps and report Ansible environment details."""
     root = Path(project_root).expanduser().resolve()
-    details: dict[str, Any] = {"project_root": str(root)}
+    details: Dict[str, Any] = {"project_root": str(root)}
     env, cwd = _compose_ansible_env(None, str(root), None)
     # ansible --version
     rc_v, out_v, err_v = _run_command(["ansible", "--version"], cwd=cwd, env=env)
@@ -531,7 +529,7 @@ def _sum_changed(totals: dict[str, dict[str, int]]) -> int:
 
 
 @mcp.tool(name="inventory-diff")
-def inventory_diff(left_project_root: str | None = None, left_ansible_cfg_path: str | None = None, left_inventory_paths: list[str] | None = None, right_project_root: str | None = None, right_ansible_cfg_path: str | None = None, right_inventory_paths: list[str] | None = None, include_hostvars: bool | None = None) -> dict[str, Any]:
+def inventory_diff(left_project_root: Optional[str ] = None, left_ansible_cfg_path: Optional[str ] = None, left_inventory_paths: Optional[List[str] ] = None, right_project_root: Optional[str ] = None, right_ansible_cfg_path: Optional[str ] = None, right_inventory_paths: Optional[List[str] ] = None, include_hostvars: Optional[bool ] = None) -> dict[str, Any]:
     """Diff two inventories: hosts, groups, and optionally hostvars keys.
 
     Returns:
@@ -561,7 +559,7 @@ def inventory_diff(left_project_root: str | None = None, left_ansible_cfg_path: 
         rem = sorted(list(l - r))
         if add or rem:
             group_membership_changes[g] = {"added": add, "removed": rem}
-    res: dict[str, Any] = {
+    res: Dict[str, Any] = {
         "ok": True,
         "added_hosts": added_hosts,
         "removed_hosts": removed_hosts,
@@ -585,7 +583,7 @@ def inventory_diff(left_project_root: str | None = None, left_ansible_cfg_path: 
 
 
 @mcp.tool(name="ansible-test-idempotence")
-def ansible_test_idempotence(playbook_path: str, project_root: str | None = None, ansible_cfg_path: str | None = None, inventory_paths: list[str] | None = None, extra_vars: dict[str, Any] | None = None, verbose: int | None = None) -> dict[str, Any]:
+def ansible_test_idempotence(playbook_path: str, project_root: Optional[str ] = None, ansible_cfg_path: Optional[str ] = None, inventory_paths: Optional[List[str] ] = None, extra_vars: Optional[Dict[str, Any] ] = None, verbose: Optional[int ] = None) -> dict[str, Any]:
     """Run a playbook twice and ensure no changes on the second run. Returns recap and pass/fail."""
     env, cwd = _compose_ansible_env(ansible_cfg_path, project_root, None)
     inventory_str = ",".join(inventory_paths) if inventory_paths else None
@@ -609,7 +607,7 @@ def ansible_test_idempotence(playbook_path: str, project_root: str | None = None
 
 
 @mcp.tool(name="galaxy-lock")
-def galaxy_lock(project_root: str, output_path: str | None = None) -> dict[str, Any]:
+def galaxy_lock(project_root: str, output_path: Optional[str ] = None) -> dict[str, Any]:
     """Create a simple lock file for installed roles/collections under the project root."""
     root = Path(project_root).expanduser().resolve()
     env, cwd = _compose_ansible_env(None, str(root), None)
@@ -666,7 +664,7 @@ def _vault_password_file(password: str):
             pass
 
 
-def _resolve_vault_pw_args(password: str | None, password_file: str | None) -> tuple[list[str], str | None]:
+def _resolve_vault_pw_args(password: Optional[str], password_file: Optional[str]) -> tuple[list[str], Optional[str]]:
     if password_file:
         return (["--vault-password-file", password_file], None)
     if password:
@@ -680,7 +678,7 @@ def _resolve_vault_pw_args(password: str | None, password_file: str | None) -> t
     return ([], None)
 
 
-def _run_vault_cmd(subcmd: list[str], project_root: str | None, password: str | None, password_file: str | None) -> dict[str, Any]:
+def _run_vault_cmd(subcmd: List[str], project_root: Optional[str], password: Optional[str], password_file: Optional[str]) -> dict[str, Any]:
     env, cwd = _compose_ansible_env(None, project_root, None)
     args, inline_pw = _resolve_vault_pw_args(password, password_file)
     if inline_pw is None:
@@ -694,24 +692,24 @@ def _run_vault_cmd(subcmd: list[str], project_root: str | None, password: str | 
 
 
 @mcp.tool(name="vault-encrypt")
-def vault_encrypt(file_paths: list[str] | str, project_root: str | None = None, password: str | None = None, password_file: str | None = None) -> dict[str, Any]:
+def vault_encrypt(file_paths: list[str] | str, project_root: Optional[str ] = None, password: Optional[str ] = None, password_file: Optional[str ] = None) -> dict[str, Any]:
     files = [file_paths] if isinstance(file_paths, str) else list(file_paths)
     return _run_vault_cmd(["encrypt", *files], project_root, password, password_file)
 
 
 @mcp.tool(name="vault-decrypt")
-def vault_decrypt(file_paths: list[str] | str, project_root: str | None = None, password: str | None = None, password_file: str | None = None) -> dict[str, Any]:
+def vault_decrypt(file_paths: list[str] | str, project_root: Optional[str ] = None, password: Optional[str ] = None, password_file: Optional[str ] = None) -> dict[str, Any]:
     files = [file_paths] if isinstance(file_paths, str) else list(file_paths)
     return _run_vault_cmd(["decrypt", *files], project_root, password, password_file)
 
 
 @mcp.tool(name="vault-view")
-def vault_view(file_path: str, project_root: str | None = None, password: str | None = None, password_file: str | None = None) -> dict[str, Any]:
+def vault_view(file_path: str, project_root: Optional[str ] = None, password: Optional[str ] = None, password_file: Optional[str ] = None) -> dict[str, Any]:
     return _run_vault_cmd(["view", file_path], project_root, password, password_file)
 
 
 @mcp.tool(name="vault-rekey")
-def vault_rekey(file_paths: list[str] | str, project_root: str | None = None, old_password: str | None = None, old_password_file: str | None = None, new_password: str | None = None, new_password_file: str | None = None) -> dict[str, Any]:
+def vault_rekey(file_paths: list[str] | str, project_root: Optional[str ] = None, old_password: Optional[str ] = None, old_password_file: Optional[str ] = None, new_password: Optional[str ] = None, new_password_file: Optional[str ] = None) -> dict[str, Any]:
     files = [file_paths] if isinstance(file_paths, str) else list(file_paths)
     # First provide old password
     old_args, inline_old = _resolve_vault_pw_args(old_password, old_password_file)
@@ -734,7 +732,7 @@ def vault_rekey(file_paths: list[str] | str, project_root: str | None = None, ol
 
 
 @mcp.tool(name="register-project")
-def register_project(name: str, root: str, inventory: str | None = None, roles_paths: list[str] | None = None, collections_paths: list[str] | None = None, env: dict[str, str] | None = None, make_default: bool | None = None) -> dict[str, Any]:
+def register_project(name: str, root: str, inventory: Optional[str ] = None, roles_paths: Optional[List[str] ] = None, collections_paths: Optional[List[str] ] = None, env: Optional[Dict[str, str] ] = None, make_default: Optional[bool ] = None) -> dict[str, Any]:
     """Register an existing Ansible project with this MCP server.
 
     Args:
@@ -774,7 +772,7 @@ def list_projects() -> dict[str, Any]:
 
 
 @mcp.tool(name="project-playbooks")
-def project_playbooks(project: str | None = None) -> dict[str, Any]:
+def project_playbooks(project: Optional[str ] = None) -> dict[str, Any]:
     """Discover playbooks (YAML lists) under the project root."""
     cfg = _load_config()
     defn = _resolve_project(cfg, project)
@@ -787,7 +785,7 @@ def project_playbooks(project: str | None = None) -> dict[str, Any]:
 
 
 @mcp.tool(name="project-run-playbook")
-def project_run_playbook(playbook_path: str, project: str | None = None, extra_vars: dict[str, Any] | None = None, tags: list[str] | None = None, skip_tags: list[str] | None = None, limit: str | None = None, check: bool | None = None, diff: bool | None = None, verbose: int | None = None) -> dict[str, Any]:
+def project_run_playbook(playbook_path: str, project: Optional[str ] = None, extra_vars: Optional[Dict[str, Any] ] = None, tags: Optional[List[str] ] = None, skip_tags: Optional[List[str] ] = None, limit: Optional[str ] = None, check: Optional[bool ] = None, diff: Optional[bool ] = None, verbose: Optional[int ] = None) -> dict[str, Any]:
     """Run a playbook within a registered project, applying its inventory and environment."""
     cfg = _load_config()
     defn = _resolve_project(cfg, project)
@@ -811,7 +809,7 @@ def project_run_playbook(playbook_path: str, project: str | None = None, extra_v
 
 
 @mcp.tool(name="create-playbook")
-def create_playbook(playbook: Any, output_path: str | None = None) -> dict[str, Any]:
+def create_playbook(playbook: Any, output_path: Optional[str ] = None) -> dict[str, Any]:
     """Create an Ansible playbook from YAML string or object.
 
     Args:
@@ -835,7 +833,7 @@ def create_playbook(playbook: Any, output_path: str | None = None) -> dict[str, 
 
 
 @mcp.tool(name="validate-playbook")
-def validate_playbook(playbook_path: str, inventory: str | None = None, cwd: str | None = None) -> dict[str, Any]:
+def validate_playbook(playbook_path: str, inventory: Optional[str ] = None, cwd: Optional[str ] = None) -> dict[str, Any]:
     """Validate playbook syntax using ansible-playbook --syntax-check.
 
     Args:
@@ -845,7 +843,7 @@ def validate_playbook(playbook_path: str, inventory: str | None = None, cwd: str
     Returns:
         A dict with keys: ok (bool), rc, stdout, stderr
     """
-    cmd: list[str] = ["ansible-playbook", "--syntax-check", playbook_path]
+    cmd: List[str] = ["ansible-playbook", "--syntax-check", playbook_path]
     if inventory:
         cmd.extend(["-i", inventory])
     rc, out, err = _run_command(cmd, cwd=Path(cwd) if cwd else None)
@@ -853,7 +851,7 @@ def validate_playbook(playbook_path: str, inventory: str | None = None, cwd: str
 
 
 @mcp.tool(name="ansible-playbook")
-def ansible_playbook(playbook_path: str, inventory: str | None = None, extra_vars: dict[str, Any] | None = None, tags: list[str] | None = None, skip_tags: list[str] | None = None, limit: str | None = None, cwd: str | None = None, check: bool | None = None, diff: bool | None = None, verbose: int | None = None, env: dict[str, str] | None = None) -> dict[str, Any]:
+def ansible_playbook(playbook_path: str, inventory: Optional[str ] = None, extra_vars: Optional[Dict[str, Any] ] = None, tags: Optional[List[str] ] = None, skip_tags: Optional[List[str] ] = None, limit: Optional[str ] = None, cwd: Optional[str ] = None, check: Optional[bool ] = None, diff: Optional[bool ] = None, verbose: Optional[int ] = None, env: Optional[Dict[str, str] ] = None) -> dict[str, Any]:
     """Run an Ansible playbook.
 
     Args:
@@ -870,7 +868,7 @@ def ansible_playbook(playbook_path: str, inventory: str | None = None, extra_var
     Returns:
         A dict with keys: ok (bool), rc, stdout, stderr, command
     """
-    cmd: list[str] = ["ansible-playbook", playbook_path]
+    cmd: List[str] = ["ansible-playbook", playbook_path]
     if inventory:
         cmd.extend(["-i", inventory])
     if extra_vars:
@@ -892,7 +890,7 @@ def ansible_playbook(playbook_path: str, inventory: str | None = None, extra_var
 
 
 @mcp.tool(name="ansible-task")
-def ansible_task(host_pattern: str, module: str, args: dict[str, Any] | str | None = None, inventory: str | None = None, become: bool | None = None, become_user: str | None = None, check: bool | None = None, diff: bool | None = None, cwd: str | None = None, verbose: int | None = None, connection: str | None = None, env: dict[str, str] | None = None) -> dict[str, Any]:
+def ansible_task(host_pattern: str, module: str, args: Optional[Dict[str, Any] | str ] = None, inventory: Optional[str ] = None, become: Optional[bool ] = None, become_user: Optional[str ] = None, check: Optional[bool ] = None, diff: Optional[bool ] = None, cwd: Optional[str ] = None, verbose: Optional[int ] = None, connection: Optional[str ] = None, env: Optional[Dict[str, str] ] = None) -> dict[str, Any]:
     """Run an ad-hoc Ansible task using the ansible CLI.
 
     Args:
@@ -910,7 +908,7 @@ def ansible_task(host_pattern: str, module: str, args: dict[str, Any] | str | No
     Returns:
         A dict with keys: ok (bool), rc, stdout, stderr, command
     """
-    cmd: list[str] = ["ansible", host_pattern, "-m", module]
+    cmd: List[str] = ["ansible", host_pattern, "-m", module]
     if args is not None:
         if isinstance(args, dict):
             cmd.extend(["-a", _dict_to_module_args(args)])
@@ -939,7 +937,7 @@ def ansible_task(host_pattern: str, module: str, args: dict[str, Any] | str | No
 
 
 @mcp.tool(name="ansible-role")
-def ansible_role(role_name: str, hosts: str = "all", inventory: str | None = None, vars: dict[str, Any] | None = None, cwd: str | None = None, check: bool | None = None, diff: bool | None = None, verbose: int | None = None, env: dict[str, str] | None = None) -> dict[str, Any]:
+def ansible_role(role_name: str, hosts: str = "all", inventory: Optional[str ] = None, vars: Optional[Dict[str, Any] ] = None, cwd: Optional[str ] = None, check: Optional[bool ] = None, diff: Optional[bool ] = None, verbose: Optional[int ] = None, env: Optional[Dict[str, str] ] = None) -> dict[str, Any]:
     """Execute an Ansible role by generating a temporary playbook.
 
     Args:
@@ -997,7 +995,7 @@ def create_role_structure(base_path: str, role_name: str) -> dict[str, Any]:
         "tests",
         "vars",
     ]
-    created: list[str] = []
+    created: List[str] = []
     for sub in subdirs:
         target = role_dir / sub
         _ensure_directory(target)
@@ -1017,7 +1015,7 @@ def create_role_structure(base_path: str, role_name: str) -> dict[str, Any]:
 
 def _parse_json_output(stdout: str) -> dict[str, Any]:
     """Parse JSON output from Ansible modules that return structured data."""
-    facts: dict[str, Any] = {}
+    facts: Dict[str, Any] = {}
     for line in stdout.splitlines():
         if "SUCCESS" in line and "=>" in line:
             try:
@@ -1030,7 +1028,7 @@ def _parse_json_output(stdout: str) -> dict[str, Any]:
     return facts
 
 
-def _calculate_health_score(metrics: dict[str, Any]) -> dict[str, Any]:
+def _calculate_health_score(metrics: Dict[str, Any]) -> dict[str, Any]:
     """Calculate a health score based on system metrics."""
     score = 100
     issues = []
@@ -1132,7 +1130,7 @@ def _analyze_log_patterns(logs: str) -> dict[str, Any]:
 
 
 @mcp.tool(name="ansible-remote-command")
-def ansible_remote_command(host_pattern: str, command: str, project_root: str | None = None, ansible_cfg_path: str | None = None, inventory_paths: list[str] | None = None, become: bool | None = None, timeout: int | None = None) -> dict[str, Any]:
+def ansible_remote_command(host_pattern: str, command: str, project_root: Optional[str ] = None, ansible_cfg_path: Optional[str ] = None, inventory_paths: Optional[List[str] ] = None, become: Optional[bool ] = None, timeout: Optional[int ] = None) -> dict[str, Any]:
     """Execute arbitrary shell commands on remote hosts with enhanced output parsing.
     
     Args:
@@ -1171,7 +1169,7 @@ def ansible_remote_command(host_pattern: str, command: str, project_root: str | 
 
 
 @mcp.tool(name="ansible-fetch-logs")
-def ansible_fetch_logs(host_pattern: str, log_paths: list[str], project_root: str | None = None, ansible_cfg_path: str | None = None, inventory_paths: list[str] | None = None, lines: int | None = 100, filter_pattern: str | None = None, analyze: bool | None = True) -> dict[str, Any]:
+def ansible_fetch_logs(host_pattern: str, log_paths: List[str], project_root: Optional[str ] = None, ansible_cfg_path: Optional[str ] = None, inventory_paths: Optional[List[str] ] = None, lines: Optional[int ] = 100, filter_pattern: Optional[str ] = None, analyze: Optional[bool ] = True) -> dict[str, Any]:
     """Fetch and analyze log files from remote hosts.
     
     Args:
@@ -1226,7 +1224,7 @@ def ansible_fetch_logs(host_pattern: str, log_paths: list[str], project_root: st
 
 
 @mcp.tool(name="ansible-service-manager")
-def ansible_service_manager(host_pattern: str, service_name: str, action: str, project_root: str | None = None, ansible_cfg_path: str | None = None, inventory_paths: list[str] | None = None, check_logs: bool | None = True) -> dict[str, Any]:
+def ansible_service_manager(host_pattern: str, service_name: str, action: str, project_root: Optional[str ] = None, ansible_cfg_path: Optional[str ] = None, inventory_paths: Optional[List[str] ] = None, check_logs: Optional[bool ] = True) -> dict[str, Any]:
     """Manage services with status checking and log correlation.
     
     Args:
@@ -1284,7 +1282,7 @@ def ansible_service_manager(host_pattern: str, service_name: str, action: str, p
 
 
 @mcp.tool(name="ansible-diagnose-host")
-def ansible_diagnose_host(host_pattern: str, project_root: str | None = None, ansible_cfg_path: str | None = None, inventory_paths: list[str] | None = None, checks: list[str] | None = None, baseline_compare: bool | None = False, include_recommendations: bool | None = True) -> dict[str, Any]:
+def ansible_diagnose_host(host_pattern: str, project_root: Optional[str ] = None, ansible_cfg_path: Optional[str ] = None, inventory_paths: Optional[List[str] ] = None, checks: Optional[List[str] ] = None, baseline_compare: Optional[bool ] = False, include_recommendations: Optional[bool ] = True) -> dict[str, Any]:
     """Comprehensive health assessment of target hosts.
     
     Args:
@@ -1399,7 +1397,7 @@ def ansible_diagnose_host(host_pattern: str, project_root: str | None = None, an
 
 
 @mcp.tool(name="ansible-capture-baseline")
-def ansible_capture_baseline(host_pattern: str, snapshot_name: str, project_root: str | None = None, ansible_cfg_path: str | None = None, inventory_paths: list[str] | None = None, include: list[str] | None = None) -> dict[str, Any]:
+def ansible_capture_baseline(host_pattern: str, snapshot_name: str, project_root: Optional[str ] = None, ansible_cfg_path: Optional[str ] = None, inventory_paths: Optional[List[str] ] = None, include: Optional[List[str] ] = None) -> dict[str, Any]:
     """Capture comprehensive system state baseline for later comparison.
     
     Args:
@@ -1484,7 +1482,7 @@ def ansible_capture_baseline(host_pattern: str, snapshot_name: str, project_root
 
 
 @mcp.tool(name="ansible-compare-states")
-def ansible_compare_states(host_pattern: str, baseline_snapshot_id: str, current_snapshot_name: str | None = None, project_root: str | None = None, ansible_cfg_path: str | None = None, inventory_paths: list[str] | None = None) -> dict[str, Any]:
+def ansible_compare_states(host_pattern: str, baseline_snapshot_id: str, current_snapshot_name: Optional[str ] = None, project_root: Optional[str ] = None, ansible_cfg_path: Optional[str ] = None, inventory_paths: Optional[List[str] ] = None) -> dict[str, Any]:
     """Compare current system state against a previously captured baseline.
     
     Args:
@@ -1530,7 +1528,7 @@ def ansible_compare_states(host_pattern: str, baseline_snapshot_id: str, current
 
 
 @mcp.tool(name="ansible-auto-heal")
-def ansible_auto_heal(host_pattern: str, symptoms: list[str], project_root: str | None = None, ansible_cfg_path: str | None = None, inventory_paths: list[str] | None = None, max_impact: str | None = "low", dry_run: bool | None = True) -> dict[str, Any]:
+def ansible_auto_heal(host_pattern: str, symptoms: List[str], project_root: Optional[str ] = None, ansible_cfg_path: Optional[str ] = None, inventory_paths: Optional[List[str] ] = None, max_impact: Optional[str ] = "low", dry_run: Optional[bool ] = True) -> dict[str, Any]:
     """Intelligent automated problem resolution with safety checks.
     
     Args:
@@ -1648,7 +1646,7 @@ def ansible_auto_heal(host_pattern: str, symptoms: list[str], project_root: str 
 
 
 @mcp.tool(name="ansible-network-matrix")
-def ansible_network_matrix(host_patterns: list[str], target_hosts: list[str] | None = None, project_root: str | None = None, ansible_cfg_path: str | None = None, inventory_paths: list[str] | None = None, check_ports: list[int] | None = None) -> dict[str, Any]:
+def ansible_network_matrix(host_patterns: List[str], target_hosts: Optional[List[str] ] = None, project_root: Optional[str ] = None, ansible_cfg_path: Optional[str ] = None, inventory_paths: Optional[List[str] ] = None, check_ports: Optional[List[int] ] = None) -> dict[str, Any]:
     """Comprehensive network connectivity matrix between hosts.
     
     Args:
@@ -1731,7 +1729,7 @@ def ansible_network_matrix(host_patterns: list[str], target_hosts: list[str] | N
 
 
 @mcp.tool(name="ansible-security-audit")
-def ansible_security_audit(host_pattern: str, project_root: str | None = None, ansible_cfg_path: str | None = None, inventory_paths: list[str] | None = None, audit_categories: list[str] | None = None, generate_report: bool | None = True) -> dict[str, Any]:
+def ansible_security_audit(host_pattern: str, project_root: Optional[str ] = None, ansible_cfg_path: Optional[str ] = None, inventory_paths: Optional[List[str] ] = None, audit_categories: Optional[List[str] ] = None, generate_report: Optional[bool ] = True) -> dict[str, Any]:
     """Comprehensive security audit and vulnerability assessment.
     
     Args:
@@ -1896,7 +1894,7 @@ def ansible_security_audit(host_pattern: str, project_root: str | None = None, a
 
 
 @mcp.tool(name="ansible-health-monitor")
-def ansible_health_monitor(host_pattern: str, project_root: str | None = None, ansible_cfg_path: str | None = None, inventory_paths: list[str] | None = None, monitoring_duration: int | None = 300, metrics_interval: int | None = 30) -> dict[str, Any]:
+def ansible_health_monitor(host_pattern: str, project_root: Optional[str ] = None, ansible_cfg_path: Optional[str ] = None, inventory_paths: Optional[List[str] ] = None, monitoring_duration: Optional[int ] = 300, metrics_interval: Optional[int ] = 30) -> dict[str, Any]:
     """Continuous health monitoring with trend analysis.
     
     Args:
@@ -1986,7 +1984,7 @@ def ansible_health_monitor(host_pattern: str, project_root: str | None = None, a
 
 
 @mcp.tool(name="ansible-performance-baseline")
-def ansible_performance_baseline(host_pattern: str, project_root: str | None = None, ansible_cfg_path: str | None = None, inventory_paths: list[str] | None = None, benchmark_duration: int | None = 60, store_baseline: bool | None = True) -> dict[str, Any]:
+def ansible_performance_baseline(host_pattern: str, project_root: Optional[str ] = None, ansible_cfg_path: Optional[str ] = None, inventory_paths: Optional[List[str] ] = None, benchmark_duration: Optional[int ] = 60, store_baseline: Optional[bool ] = True) -> dict[str, Any]:
     """Establish performance baselines and detect regressions.
     
     Args:
@@ -2098,7 +2096,7 @@ def ansible_performance_baseline(host_pattern: str, project_root: str | None = N
 
 
 @mcp.tool(name="ansible-log-hunter")
-def ansible_log_hunter(host_pattern: str, search_patterns: list[str], log_paths: list[str] | None = None, project_root: str | None = None, ansible_cfg_path: str | None = None, inventory_paths: list[str] | None = None, time_range: str | None = None, correlation_window: int | None = 300) -> dict[str, Any]:
+def ansible_log_hunter(host_pattern: str, search_patterns: List[str], log_paths: Optional[List[str] ] = None, project_root: Optional[str ] = None, ansible_cfg_path: Optional[str ] = None, inventory_paths: Optional[List[str] ] = None, time_range: Optional[str ] = None, correlation_window: Optional[int ] = 300) -> dict[str, Any]:
     """Advanced log hunting and correlation across multiple sources.
     
     Args:
@@ -2217,7 +2215,7 @@ def ansible_log_hunter(host_pattern: str, search_patterns: list[str], log_paths:
     }
 
 
-def _extract_timestamp_from_log(log_line: str) -> datetime | None:
+def _extract_timestamp_from_log(log_line: str) -> Optional[datetime]:
     """Extract timestamp from log line (simplified implementation)."""
     try:
         # Try common log timestamp formats
